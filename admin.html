@@ -38,7 +38,7 @@ input:focus,select:focus{outline:2px solid var(--accent);border-color:var(--acce
 .tabs{display:flex;gap:10px;margin:0 0 20px}
 .tab{padding:10px 20px;border-radius:10px;font-weight:600;cursor:pointer;border:1.5px solid var(--line);background:#fff;font-size:.93rem}
 .tab.active{background:var(--ink);color:#fff;border-color:var(--ink)}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:20px}
 @media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}}
 .stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px}
 .stat b{font-family:'Sora';font-size:1.5rem;display:block}
@@ -101,6 +101,7 @@ td input{width:90px;padding:7px 9px}
 
     <div id="bookingsTab">
       <div style="margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap">
+        <input id="searchBox" placeholder="Search name / phone / code" oninput="renderBookings()" style="min-width:220px">
         <select id="filterStatus" onchange="renderBookings()">
           <option value="">All statuses</option>
           <option>Received</option><option>Confirmed</option>
@@ -178,12 +179,15 @@ function renderStats(){
     <div class="stat"><b>${BOOKINGS.length}</b><small>Total bookings</small></div>
     <div class="stat"><b>${BOOKINGS.filter(b=>b.created_at.startsWith(today)).length}</b><small>New today</small></div>
     <div class="stat"><b>${count('Received')+count('Confirmed')+count('Technician on the way')}</b><small>In progress</small></div>
-    <div class="stat"><b>${count('Delivered')}</b><small>Completed</small></div>`;
+    <div class="stat"><b>${count('Delivered')}</b><small>Completed</small></div>
+    <div class="stat"><b>₹${BOOKINGS.filter(b=>b.status==='Delivered').reduce((s,b)=>s+Number(b.price||0),0).toLocaleString('en-IN')}</b><small>Revenue (delivered)</small></div>`;
 }
 function esc(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function renderBookings(){
   const f = document.getElementById('filterStatus').value;
-  const list = f ? BOOKINGS.filter(b=>b.status===f) : BOOKINGS;
+  const q = (document.getElementById('searchBox').value||'').toLowerCase().trim();
+  let list = f ? BOOKINGS.filter(b=>b.status===f) : BOOKINGS;
+  if(q) list = list.filter(b => (b.name||'').toLowerCase().includes(q) || (b.phone||'').includes(q) || (b.booking_code||'').toLowerCase().includes(q));
   if(list.length===0){ document.getElementById('bookingsList').innerHTML = '<p class="muted">No bookings yet. They will appear here the moment a customer books on your website.</p>'; return; }
   document.getElementById('bookingsList').innerHTML = list.map(b=>`
     <div class="bcard">
@@ -204,6 +208,7 @@ function renderBookings(){
         <select id="st-${b.id}">${STATUSES.map(s=>`<option ${s===b.status?'selected':''}>${s}</option>`).join('')}</select>
         <input id="tech-${b.id}" placeholder="Technician name" value="${esc(b.technician)}" style="width:160px">
         <button class="btn small" onclick="saveBooking('${b.id}')">Save</button>
+        <button class="btn small red" onclick="deleteBooking('${b.id}','${b.booking_code}')">Delete</button>
         <a class="btn small grey" target="_blank"
            href="https://wa.me/${(b.phone||'').replace(/\D/g,'').replace(/^(\d{10})$/,'91$1')}?text=${encodeURIComponent('Hi '+b.name+', this is '+BUSINESS_NAME+' about your booking '+b.booking_code+'.')}">WhatsApp</a>
       </div>
@@ -217,6 +222,13 @@ async function saveBooking(id){
   loadBookings();
 }
 
+async function deleteBooking(id, code){
+  if(!confirm('Delete booking ' + code + ' permanently? This cannot be undone.')) return;
+  const { error } = await db.from('bookings').delete().eq('id', id);
+  if(error){ alert('Could not delete.'); return; }
+  loadBookings();
+}
+
 // ---------- catalog ----------
 async function loadCatalog(){
   const { data, error } = await db.from('catalog').select('*').order('brand').order('model').order('issue');
@@ -225,7 +237,9 @@ async function loadCatalog(){
   document.getElementById('catalogList').innerHTML = `
     <table><tr><th>Brand</th><th>Model</th><th>Problem</th><th>Price ₹</th><th></th></tr>
     ${data.map(r=>`<tr>
-      <td>${esc(r.brand)}</td><td>${esc(r.model)}</td><td>${esc(r.issue)}</td>
+      <td><input id="b-${r.id}" value="${esc(r.brand)}" style="width:110px"></td>
+      <td><input id="m-${r.id}" value="${esc(r.model)}" style="width:150px"></td>
+      <td><input id="i-${r.id}" value="${esc(r.issue)}" style="width:180px"></td>
       <td><input type="number" id="p-${r.id}" value="${r.price}"></td>
       <td><button class="btn small" onclick="savePrice(${r.id})">Save</button>
           <button class="btn small red" onclick="deletePrice(${r.id})">Delete</button></td>
@@ -243,8 +257,12 @@ async function addCatalog(){
   loadCatalog();
 }
 async function savePrice(id){
+  const brand = document.getElementById('b-'+id).value.trim();
+  const model = document.getElementById('m-'+id).value.trim();
+  const issue = document.getElementById('i-'+id).value.trim();
   const price = Number(document.getElementById('p-'+id).value || 0);
-  const { error } = await db.from('catalog').update({ price }).eq('id', id);
+  if(!brand || !model || !issue){ alert('Brand, model and problem cannot be empty.'); return; }
+  const { error } = await db.from('catalog').update({ brand, model, issue, price }).eq('id', id);
   if(error){ alert('Could not save.'); return; }
   loadCatalog();
 }
